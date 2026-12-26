@@ -42,6 +42,7 @@ import com.phoneuse.auth.PlanTokenClient
 import com.phoneuse.auth.SettingsPlanStore
 import com.phoneuse.auth.SignInState
 import com.phoneuse.i18n.tr
+import com.phoneuse.model.CheckErrors
 import com.phoneuse.ui.theme.BodyText
 import com.phoneuse.ui.theme.LinkText
 import com.phoneuse.ui.theme.PuDialog
@@ -225,14 +226,15 @@ internal fun CompatibleServerFields(settings: SettingsStore, http: OkHttpClient,
                 urlError = null
                 offerAnyway = false
                 try {
-                    val entered = keyText.trim()
+                    val entered = CheckErrors.cleanKey(keyText)
                     val listed = if (check) {
                         try {
                             ModelProviders.listModels(AuthMode.COMPATIBLE, entered, http, parsed.baseUrl)
                         } catch (e: kotlinx.coroutines.CancellationException) {
                             throw e
                         } catch (e: Exception) {
-                            urlError = tr("The server didn't answer with a model list: ", "서버가 모델 목록을 주지 않았어요: ") + (e.message ?: e.javaClass.simpleName).take(120)
+                            val detail = e.message?.takeIf { it.isNotBlank() } ?: CheckErrors.describe(e)
+                            urlError = tr("The server didn't answer with a model list: ", "서버가 모델 목록을 주지 않았어요: ") + detail
                             offerAnyway = true
                             return@launch
                         }

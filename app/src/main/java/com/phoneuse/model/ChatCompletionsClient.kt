@@ -390,7 +390,7 @@ class ChatCompletionsClient(
 
     companion object {
         /** [raw] with every whitespace and zero-width character removed; see the constructor. */
-        internal fun cleanKey(raw: String): String = raw.filterNot { it.isWhitespace() || it in "\u200B\u200C\u200D\uFEFF" }
+        internal fun cleanKey(raw: String): String = CheckErrors.cleanKey(raw)
 
         private val JSON_MEDIA_TYPE = "application/json".toMediaType()
         private const val ERROR_BODY_LIMIT = 500
@@ -413,16 +413,31 @@ class ChatCompletionsClient(
                 http.newCall(request).execute().use { response ->
                     val body = response.body?.string().orEmpty()
                     if (!response.isSuccessful) {
-                        if (response.code == 401 || response.code == 403) throw ModelException(response.code, endpoint.unauthorizedMessage)
-                        throw ModelException(response.code, body.take(ERROR_BODY_LIMIT))
+                        val detail = body.trim().let { CheckErrors.mask(it, apiKey) }.ifEmpty {
+                            if (response.code == 401 || response.code == 403) endpoint.unauthorizedMessage else ""
+                        }
+                        throw ModelException(
+                            response.code,
+                            CheckErrors.http(response.code, detail),
+                            retryable = response.code !in 400..499 || response.code == 408 || response.code == 429,
+                        )
                     }
-                    val data = Json.parseToJsonElement(body).jsonObject["data"] as? JsonArray ?: return emptyList()
+                    val data = try {
+                        Json.parseToJsonElement(body).jsonObject["data"] as? JsonArray
+                    } catch (e: Exception) {
+                        throw ModelException(
+                            null,
+                            "Invalid model list (HTTP ${response.code}): ${CheckErrors.describe(e)}",
+                            failure = ModelFailure.BAD_RESPONSE,
+                            retryable = false,
+                        )
+                    } ?: return emptyList()
                     return data.mapNotNull { (it as? JsonObject)?.get("id") as? JsonPrimitive }
                         .mapNotNull { it.contentOrNull?.removePrefix("models/")?.takeIf(String::isNotBlank) }
                         .distinct()
                 }
             } catch (e: IOException) {
-                throw ModelException(null, "Network error: ${e.message}", failure = ModelFailure.NETWORK)
+                throw ModelException(null, "Network error: ${CheckErrors.describe(e)}", failure = ModelFailure.NETWORK)
             }
         }
     }

@@ -58,4 +58,15 @@ class ProviderSettingsTest {
         settings.dropRetiredPrefs()
         assertFalse(prefs.state.value.contains(stringPreferencesKey("screen_content")))
     }
+
+    @Test fun keysAreCleanedBeforeSavingSoTheyReadBackEqual() = runBlocking {
+        settings.setProviderKey(AuthMode.CLAUDE, "  sk-ant-\u200Babc\n123\t ")
+        assertEquals("sk-ant-abc123", settings.providerKey(AuthMode.CLAUDE).first())
+        settings.setProviderKey(AuthMode.API_KEY, " sk-\nopenai\u200B ")
+        assertEquals("sk-openai", settings.apiKey.first())
+        settings.saveCompatibleServer("https://a.example/v1/", "  key-\nwith\u200Bspace ")
+        assertEquals("https://a.example/v1/" to "key-withspace", settings.compatibleCredentials())
+        settings.setProviderKey(AuthMode.GROK, " \n\u200B ")
+        assertEquals("", settings.providerKey(AuthMode.GROK).first())
+    }
 }

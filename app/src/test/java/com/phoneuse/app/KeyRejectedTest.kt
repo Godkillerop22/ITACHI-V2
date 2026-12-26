@@ -56,6 +56,7 @@ class KeyRejectedTest {
             server.enqueue(MockResponse().setResponseCode(503).setBody("busy"))
             val e = listFailure(server)
             assertEquals(503, e.status)
+            assertEquals("HTTP 503: busy", e.message)
             assertFalse(ModelProviders.keyRejected(e))
         }
     }
@@ -75,12 +76,50 @@ class KeyRejectedTest {
         }
         assertNull(e!!.status)
         assertEquals(ModelFailure.NETWORK, e.failure)
+        assertTrue(e.message, e.message!!.startsWith("Network error: "))
+        assertTrue(e.message, e.message!!.contains("Exception"))
     }
 
-    @Test fun listedModelsStillParse() {
+    @Test fun aBlankTokenFailsBeforeAnyRequestWithKeyEmpty() = runBlocking {
+        MockWebServer().use { server ->
+            try {
+                PlanModels.list(http, " \n\u200B ", server.url("/v1/").toString())
+                fail("expected a failure")
+            } catch (e: ModelException) {
+                assertEquals("Key empty", e.message)
+                assertFalse(e.retryable)
+            }
+            assertEquals(0, server.requestCount)
+        }
+    }
+
+    @Test fun anHtmlModelListIsABadResponseWithTheParseError() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setBody("<html>blocked</html>"))
+            try {
+                PlanModels.list(http, "sk-test", server.url("/v1/").toString())
+                fail("expected a failure")
+            } catch (e: ModelException) {
+                assertNull(e.status)
+                assertEquals(ModelFailure.BAD_RESPONSE, e.failure)
+                assertFalse(e.retryable)
+                assertTrue(e.message, e.message!!.startsWith("Invalid model list (HTTP 200): "))
+            }
+        }
+    }
+
+    @Test fun listedModelsParseAndSendTheCleanedTokenToModelsPath() {
         MockWebServer().use { server ->
             server.enqueue(MockResponse().setBody("""{"data":[{"id":"gpt-6"},{"id":"gpt-6-mini"}]}"""))
-            assertEquals(listOf("gpt-6", "gpt-6-mini"), runBlocking { PlanModels.list(http, "sk-test", server.url("/v1/").toString()) })
+            assertEquals(
+                listOf("gpt-6", "gpt-6-mini"),
+                runBlocking { PlanModels.list(http, "  sk-\ntest\u200B ", server.url("/v1/").toString()) },
+            )
+            val request = server.takeRequest()
+            assertEquals("GET", request.method)
+            assertEquals("/v1/models", request.requestUrl?.encodedPath)
+            assertEquals("Bearer sk-test", request.getHeader("Authorization"))
+            assertEquals(0, request.bodySize)
         }
     }
 }

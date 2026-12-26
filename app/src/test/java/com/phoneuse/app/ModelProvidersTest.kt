@@ -1,9 +1,18 @@
 package com.phoneuse.app
 
 import androidx.datastore.preferences.core.mutablePreferencesOf
+import com.phoneuse.model.CheckErrors
+import com.phoneuse.model.ModelException
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.runBlocking
+import okhttp3.OkHttpClient
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 
 class ModelProvidersTest {
@@ -75,5 +84,69 @@ class ModelProvidersTest {
         for (id in listOf("gpt-6.1-terra", "chatgpt-6-latest", "o5", "o4-mini")) assertTrue(id, ModelProviders.openAiChatModel(id))
         for (id in listOf("text-embedding-3-large", "whisper-1", "dall-e-3", "gpt-6-transcribe", "gpt-6-realtime", "omni-moderation-latest", "gpt-image-2", "gpt-6-tts"))
             assertFalse(id, ModelProviders.openAiChatModel(id))
+    }
+
+    @Test fun validationHttpCapsEveryTimeoutAtFifteenSeconds() {
+        val base = OkHttpClient.Builder()
+            .connectTimeout(60, TimeUnit.SECONDS)
+            .readTimeout(120, TimeUnit.SECONDS)
+            .writeTimeout(30, TimeUnit.SECONDS)
+            .callTimeout(180, TimeUnit.SECONDS)
+            .build()
+        val check = ModelProviders.validationHttp(base)
+        assertEquals(15_000, check.connectTimeoutMillis)
+        assertEquals(15_000, check.readTimeoutMillis)
+        assertEquals(15_000, check.writeTimeoutMillis)
+        assertEquals(15_000, check.callTimeoutMillis)
+        // The shared app client keeps its own longer limits for normal chat turns.
+        assertEquals(120_000, base.readTimeoutMillis)
+    }
+
+    @Test fun hostedProvidersRejectABlankKeyWithKeyEmpty() = runBlocking {
+        val http = OkHttpClient()
+        for (mode in AuthMode.entries.filter { it != AuthMode.COMPATIBLE }) {
+            try {
+                ModelProviders.listModels(mode, " \n\u200B ", http)
+                fail("expected Key empty for $mode")
+            } catch (e: ModelException) {
+                assertEquals(CheckErrors.KEY_EMPTY, e.message)
+                assertFalse(e.retryable)
+            }
+        }
+    }
+
+    @Test fun compatibleServerCheckUsesModelsGetAndCleansTheKey() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setBody("""{"data":[{"id":"m-chat"},{"id":"m-embedding"}]}"""))
+            val http = OkHttpClient.Builder().callTimeout(180, TimeUnit.SECONDS).build()
+            val listed = ModelProviders.listModels(
+                AuthMode.COMPATIBLE,
+                "  sk-\nserver\u200B-key ",
+                http,
+                server.url("/v1/").toString(),
+            )
+            assertEquals(listOf("m-chat"), listed)
+            val request = server.takeRequest()
+            assertEquals("GET", request.method)
+            assertEquals("/v1/models", request.requestUrl?.encodedPath)
+            assertEquals("Bearer sk-server-key", request.getHeader("Authorization"))
+            assertEquals(0, request.bodySize)
+        }
+    }
+
+    @Test fun compatibleServerAllowsNoKeyAndReportsTheNetworkDetail() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setResponseCode(404).setBody("""{"error":"no models here"}"""))
+            try {
+                ModelProviders.listModels(AuthMode.COMPATIBLE, "", OkHttpClient(), server.url("/v1/").toString())
+                fail("expected a failure")
+            } catch (e: ModelException) {
+                assertEquals(404, e.status)
+                assertEquals("HTTP 404: {\"error\":\"no models here\"}", e.message)
+                assertNotEquals(CheckErrors.KEY_EMPTY, e.message)
+            }
+            val request = server.takeRequest()
+            assertEquals(null, request.getHeader("Authorization"))
+        }
     }
 }

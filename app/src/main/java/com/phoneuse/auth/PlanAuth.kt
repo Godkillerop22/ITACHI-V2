@@ -2,8 +2,10 @@ package com.phoneuse.auth
 
 import com.phoneuse.app.SettingsStore
 import com.phoneuse.i18n.tr
+import com.phoneuse.model.CheckErrors
 import com.phoneuse.model.ModelAuth
 import com.phoneuse.model.ModelException
+import com.phoneuse.model.ModelFailure
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -584,17 +586,29 @@ object PlanModels {
      * no status and [com.phoneuse.model.ModelFailure.NETWORK] when it couldn't be reached.
      */
     suspend fun list(http: OkHttpClient, accessToken: String, baseUrl: String = PlanConfig.BASE_URL): List<String> = withContext(Dispatchers.IO) {
-        val request = Request.Builder().url(baseUrl + "models").header("Authorization", "Bearer $accessToken").build()
+        val token = CheckErrors.cleanKey(accessToken)
+        if (token.isEmpty()) throw ModelException(null, CheckErrors.KEY_EMPTY, retryable = false)
+        val request = Request.Builder().url(baseUrl + "models").header("Authorization", "Bearer $token").build()
         try {
             http.newCall(request).execute().use { r ->
+                val body = r.body?.string().orEmpty()
                 if (!r.isSuccessful) {
-                    val body = r.body?.string().orEmpty().take(500)
-                    throw ModelException(r.code, if (r.code == 401 || r.code == 403) "Unauthorized (HTTP ${r.code})" else "HTTP ${r.code} $body".trim(), retryable = false)
+                    val detail = CheckErrors.mask(body.trim(), token)
+                    throw ModelException(r.code, CheckErrors.http(r.code, detail), retryable = false)
                 }
-                parse(r.body?.string().orEmpty())
+                try {
+                    parse(body)
+                } catch (e: Exception) {
+                    throw ModelException(
+                        null,
+                        "Invalid model list (HTTP ${r.code}): ${CheckErrors.describe(e)}",
+                        failure = ModelFailure.BAD_RESPONSE,
+                        retryable = false,
+                    )
+                }
             }
         } catch (e: IOException) {
-            throw ModelException(null, "Network error: ${e.message}", failure = com.phoneuse.model.ModelFailure.NETWORK)
+            throw ModelException(null, "Network error: ${CheckErrors.describe(e)}", failure = ModelFailure.NETWORK)
         }
     }
 

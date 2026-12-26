@@ -2,6 +2,7 @@ package com.phoneuse.model
 
 import com.anthropic.client.AnthropicClient
 import com.anthropic.client.okhttp.AnthropicOkHttpClient
+import com.anthropic.core.Timeout
 import com.anthropic.core.jsonMapper
 import com.anthropic.core.http.AsyncStreamResponse
 import com.anthropic.errors.AnthropicIoException
@@ -34,6 +35,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
+import java.time.Duration
 import java.util.Optional
 import java.util.concurrent.CompletionException
 import java.util.concurrent.ConcurrentHashMap
@@ -53,6 +55,7 @@ class ClaudeClient(
     private val client: AnthropicClient,
     private val options: ModelOptions,
     private val unauthorizedMessage: String = UNAUTHORIZED,
+    private val keyForMask: String = "",
 ) : ModelClient {
 
     private val mapper = jsonMapper()
@@ -426,21 +429,14 @@ class ClaudeClient(
             is ModelException -> cause
             is AnthropicServiceException -> {
                 val status = cause.statusCode().takeIf { it >= 400 } ?: statusOf(cause.errorType().orElse(null))
-                if (status == 401 || status == 403) {
-                    ModelException(status, unauthorizedMessage)
-                } else {
-                    ModelException(status, errorMessage(cause))
+                val detail = CheckErrors.mask(anthropicErrorMessage(cause), keyForMask).ifBlank {
+                    if (status == 401 || status == 403) unauthorizedMessage else ""
                 }
+                ModelException(status, if (status != null) CheckErrors.http(status, detail) else detail.ifBlank { unauthorizedMessage })
             }
-            is AnthropicIoException -> ModelException(null, "Network error: ${cause.message}", failure = ModelFailure.NETWORK)
-            else -> ModelException(null, cause.message ?: cause.javaClass.simpleName)
+            is AnthropicIoException -> ModelException(null, "Network error: ${CheckErrors.describe(cause)}", failure = ModelFailure.NETWORK)
+            else -> ModelException(null, CheckErrors.describe(cause))
         }
-    }
-
-    private fun errorMessage(e: AnthropicServiceException): String {
-        val body = runCatching { json.parseToJsonElement(mapper.writeValueAsString(e.body())) as? JsonObject }.getOrNull()
-        val message = (body?.get("error") as? JsonObject)?.string("message")
-        return (message ?: e.message ?: "HTTP ${e.statusCode()}").take(ERROR_BODY_LIMIT)
     }
 
     private fun JsonObject.string(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull
@@ -479,6 +475,14 @@ class ClaudeClient(
             else -> null
         }
 
+        /** Key checks and model-list loads give up after 15 seconds at every phase. */
+        val VALIDATION_TIMEOUT: Timeout = Timeout.builder()
+            .connect(Duration.ofSeconds(15))
+            .read(Duration.ofSeconds(15))
+            .write(Duration.ofSeconds(15))
+            .request(Duration.ofSeconds(15))
+            .build()
+
         @Volatile private var shared: Pair<String, AnthropicClient>? = null
 
         /**
@@ -487,28 +491,43 @@ class ClaudeClient(
          */
         @Synchronized
         fun sdkClient(apiKey: String): AnthropicClient {
-            shared?.let { (key, client) -> if (key == apiKey) return client }
-            val client = build(apiKey)
+            val key = CheckErrors.cleanKey(apiKey)
+            shared?.let { (cached, client) -> if (cached == key) return client }
+            val client = build(key)
             shared?.second?.let { old -> runCatching { old.close() } }
-            shared = apiKey to client
+            shared = key to client
             return client
         }
 
-        fun build(apiKey: String, baseUrl: String? = null): AnthropicClient =
+        fun build(apiKey: String, baseUrl: String? = null, timeouts: Timeout? = null): AnthropicClient =
             AnthropicOkHttpClient.builder()
-                .apiKey(apiKey)
+                .apiKey(CheckErrors.cleanKey(apiKey))
                 .maxRetries(0)
-                .apply { baseUrl?.let { baseUrl(it) } }
+                .apply {
+                    baseUrl?.let { baseUrl(it) }
+                    timeouts?.let { timeout(it) }
+                }
                 .build()
 
         /** The Claude model ids the key can use, newest first. Blocking. */
-        fun listModels(client: AnthropicClient): List<String> = try {
+        fun listModels(client: AnthropicClient, keyForMask: String = ""): List<String> = try {
             client.models().list(ModelListParams.builder().limit(100L).build()).data().map { it.id() }.filter { it.startsWith("claude") }
         } catch (e: AnthropicServiceException) {
             val status = e.statusCode()
-            throw ModelException(status, if (status == 401 || status == 403) UNAUTHORIZED else (e.message ?: "HTTP $status").take(ERROR_BODY_LIMIT))
+            val detail = CheckErrors.mask(anthropicErrorMessage(e), keyForMask).ifBlank {
+                if (status == 401 || status == 403) UNAUTHORIZED else ""
+            }
+            throw ModelException(status, CheckErrors.http(status, detail))
         } catch (e: AnthropicIoException) {
-            throw ModelException(null, "Network error: ${e.message}", failure = ModelFailure.NETWORK)
+            throw ModelException(null, "Network error: ${CheckErrors.describe(e)}", failure = ModelFailure.NETWORK)
+        } catch (e: Exception) {
+            throw ModelException(null, CheckErrors.describe(e), failure = ModelFailure.BAD_RESPONSE, retryable = false)
         }
     }
+}
+
+/** The "error.message" of an SDK service error, or its own message when the body has none. */
+private fun anthropicErrorMessage(e: AnthropicServiceException): String {
+    val api = runCatching { e.apiMessage().orElse(null) }.getOrNull()?.takeIf { it.isNotBlank() }
+    return (api ?: e.message ?: "").take(500)
 }

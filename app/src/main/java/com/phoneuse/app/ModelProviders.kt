@@ -4,8 +4,11 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.phoneuse.i18n.tr
 import com.phoneuse.model.ChatCompletionsClient
+import com.phoneuse.model.CheckErrors
 import com.phoneuse.model.ClaudeClient
+import com.phoneuse.model.ModelException
 import com.phoneuse.model.VisionProfile
+import java.util.concurrent.TimeUnit
 
 /** What each [AuthMode] (the model provider) brings: where its key and chosen model are kept, its model ids. */
 object ModelProviders {
@@ -144,19 +147,43 @@ object ModelProviders {
     /**
      * The model ids [mode]'s own models endpoint lists for [apiKey], chat models only.
      * [baseUrl] is [AuthMode.COMPATIBLE]'s server. Throws [com.phoneuse.model.ModelException]
-     * on a bad key or a network error.
+     * on a bad key or a network error, with the HTTP status or exception detail in its message.
+     *
+     * Every provider uses a lightweight `GET /models` call with a 15-second limit at every phase, so a bad key or an
+     * unreachable host is reported quickly and never hangs the check.
      */
     suspend fun listModels(mode: AuthMode, apiKey: String, http: okhttp3.OkHttpClient, baseUrl: String = ""): List<String> =
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val key = CheckErrors.cleanKey(apiKey)
+            // A local OpenAI-compatible server may take no key at all; every hosted provider needs one.
+            if (key.isEmpty() && mode != AuthMode.COMPATIBLE) {
+                throw ModelException(null, CheckErrors.KEY_EMPTY, retryable = false)
+            }
+            val client = validationHttp(http)
             when (mode) {
-                AuthMode.CLAUDE -> ClaudeClient.listModels(ClaudeClient.sdkClient(apiKey))
-                AuthMode.GROK, AuthMode.GEMINI -> ChatCompletionsClient.listModels(endpoint(mode)!!, apiKey, http).filter(::chatCapable)
-                AuthMode.COMPATIBLE -> ChatCompletionsClient.listModels(compatibleEndpoint(baseUrl), apiKey, http).filter(::chatCapable)
+                AuthMode.CLAUDE -> {
+                    val sdk = ClaudeClient.build(key, timeouts = ClaudeClient.VALIDATION_TIMEOUT)
+                    try {
+                        ClaudeClient.listModels(sdk, key)
+                    } finally {
+                        runCatching { sdk.close() }
+                    }
+                }
+                AuthMode.GROK, AuthMode.GEMINI -> ChatCompletionsClient.listModels(endpoint(mode)!!, key, client).filter(::chatCapable)
+                AuthMode.COMPATIBLE -> ChatCompletionsClient.listModels(compatibleEndpoint(baseUrl), key, client).filter(::chatCapable)
                 // [apiKey] is the plan sign-in's access token: the account's own catalog, in the server's order.
-                AuthMode.CHATGPT -> com.phoneuse.auth.PlanModels.list(http, apiKey)
-                AuthMode.API_KEY -> com.phoneuse.auth.PlanModels.list(http, apiKey).filter(::openAiChatModel).sorted()
+                AuthMode.CHATGPT -> com.phoneuse.auth.PlanModels.list(client, key)
+                AuthMode.API_KEY -> com.phoneuse.auth.PlanModels.list(client, key).filter(::openAiChatModel).sorted()
             }
         }
+
+    /** The shared client with every timeout capped at 15 seconds, for key checks and model-list loads only. */
+    fun validationHttp(http: okhttp3.OkHttpClient): okhttp3.OkHttpClient = http.newBuilder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
+        .writeTimeout(15, TimeUnit.SECONDS)
+        .callTimeout(15, TimeUnit.SECONDS)
+        .build()
 
     /**
      * Whether [e] from [listModels] means the provider refused the key or sign-in, not a network or server fault:

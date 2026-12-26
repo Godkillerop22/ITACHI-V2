@@ -374,6 +374,56 @@ class ChatCompletionsClientTest {
         assertEquals("/v1/models", server.takeRequest().path)
     }
 
+    @Test fun aModelListCheckIsALightweightGetWithTheCleanedKey() {
+        server.enqueue(MockResponse().setBody("""{"data":[{"id":"grok-y"}]}"""))
+        assertEquals(listOf("grok-y"), ChatCompletionsClient.listModels(endpoint(), "  xai-\nkey\u200B ", http))
+        val request = server.takeRequest()
+        assertEquals("GET", request.method)
+        assertEquals("/v1/models", request.requestUrl?.encodedPath)
+        assertEquals("Bearer xai-key", request.getHeader("Authorization"))
+        assertEquals(0, request.bodySize)
+    }
+
+    @Test fun aRejectedModelListShowsHttpStatusAndProviderBodyWithoutTheKey() {
+        server.enqueue(MockResponse().setResponseCode(403).setBody("""{"error":"Key test-key is disabled"}"""))
+        try {
+            ChatCompletionsClient.listModels(endpoint(), "test-key", http)
+            fail("expected ModelException")
+        } catch (e: ModelException) {
+            assertEquals(403, e.status)
+            assertEquals("HTTP 403: {\"error\":\"Key *** is disabled\"}", e.message)
+        }
+    }
+
+    @Test fun aModelListThatIsNotJsonIsABadResponseWithTheParseError() {
+        server.enqueue(MockResponse().setBody("<html>blocked</html>"))
+        try {
+            ChatCompletionsClient.listModels(endpoint(), "test-key", http)
+            fail("expected ModelException")
+        } catch (e: ModelException) {
+            assertNull(e.status)
+            assertEquals(ModelFailure.BAD_RESPONSE, e.failure)
+            assertFalse(e.retryable)
+            assertTrue(e.message, e.message!!.startsWith("Invalid model list (HTTP 200): "))
+        }
+    }
+
+    @Test fun anUnreachableModelListNamesTheException() {
+        val closed = MockWebServer()
+        closed.start()
+        val url = closed.url("/v1/").toString()
+        closed.shutdown()
+        try {
+            ChatCompletionsClient.listModels(ChatCompletionsClient.Endpoint(url, "check the key"), "test-key", http)
+            fail("expected ModelException")
+        } catch (e: ModelException) {
+            assertNull(e.status)
+            assertEquals(ModelFailure.NETWORK, e.failure)
+            assertTrue(e.message, e.message!!.startsWith("Network error: "))
+            assertTrue(e.message, e.message!!.contains("Exception"))
+        }
+    }
+
     @Test fun otherProvidersReasoningIsNotSent() = runBlocking {
         server.enqueue(sse("""{"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}"""))
         val openAi = InputItem.Reasoning(buildJsonObject { put("type", "reasoning"); put("encrypted_content", "x") })

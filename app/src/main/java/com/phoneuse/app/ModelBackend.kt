@@ -36,7 +36,7 @@ sealed interface ModelBackend {
     class Claude(private val apiKey: String, override val selection: ModelSelection) : ModelBackend {
         // Fast mode is OpenAI's priority tier.
         override fun client(options: ModelOptions, http: OkHttpClient): ModelClient =
-            ClaudeClient(ClaudeClient.sdkClient(apiKey), options.copy(fast = false))
+            ClaudeClient(ClaudeClient.sdkClient(apiKey), options.copy(fast = false), keyForMask = apiKey)
     }
 
     class Chat(override val selection: ModelSelection, private val endpoint: ChatCompletionsClient.Endpoint, private val apiKey: String) : ModelBackend {

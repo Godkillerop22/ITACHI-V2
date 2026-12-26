@@ -36,6 +36,35 @@ class ClaudeClientTest {
     private val thinking = buildJsonObject { put("type", "thinking"); put("thinking", "plan"); put("signature", "SIG") }
     private fun toolUse(id: String) = buildJsonObject { put("type", "tool_use"); put("id", id); put("name", "tap"); put("input", buildJsonObject {}) }
 
+    @Test fun modelListOnRejectedKeyShowsHttpStatusProviderMessageAndTheCleanedKey() {
+        MockWebServer().use { server ->
+            server.enqueue(
+                MockResponse().setResponseCode(401)
+                    .setHeader("Content-Type", "application/json")
+                    .setBody("""{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key sk-ant-secret"}}"""),
+            )
+            val sdk = ClaudeClient.build("  sk-ant-\nsecret\u200B  ", server.url("/").toString(), ClaudeClient.VALIDATION_TIMEOUT)
+            try {
+                try {
+                    ClaudeClient.listModels(sdk, "sk-ant-secret")
+                    org.junit.Assert.fail("expected ModelException")
+                } catch (e: ModelException) {
+                    assertEquals(401, e.status)
+                    assertTrue(e.message, e.message!!.startsWith("HTTP 401: "))
+                    assertTrue(e.message, e.message!!.contains("invalid x-api-key"))
+                    assertFalse(e.message, e.message!!.contains("sk-ant-secret"))
+                }
+                val request = server.takeRequest()
+                assertEquals("GET", request.method)
+                assertEquals("/v1/models", request.requestUrl?.encodedPath)
+                assertEquals("sk-ant-secret", request.getHeader("x-api-key"))
+                assertEquals(0, request.bodySize)
+            } finally {
+                sdk.close()
+            }
+        }
+    }
+
     @Test fun anUnreachableServerIsMarkedAsANetworkFailure() {
         try {
             kotlinx.coroutines.runBlocking { client.next("i", listOf(InputItem.UserText("go")), emptyList()) {} }

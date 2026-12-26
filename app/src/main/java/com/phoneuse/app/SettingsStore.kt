@@ -11,6 +11,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.phoneuse.agent.AnswerLength
 import com.phoneuse.agent.Personalization
+import com.phoneuse.model.CheckErrors
 import com.phoneuse.security.KeystoreSecretBox
 import com.phoneuse.security.SecretBox
 import kotlinx.coroutines.Dispatchers
@@ -104,7 +105,7 @@ class SettingsStore internal constructor(
 
     suspend fun saveCompatibleServer(baseUrl: String, apiKey: String) {
         val key = secretKey(ModelProviders.KEY_COMPATIBLE)
-        val sealed = apiKey.trim().takeIf { it.isNotEmpty() }?.let { sealSecret(it) }
+        val sealed = CheckErrors.cleanKey(apiKey).takeIf { it.isNotEmpty() }?.let { sealSecret(it) }
         store.edit { prefs ->
             if (sealed == null) prefs.remove(key) else prefs[key] = sealed
             val previous = prefs[COMPATIBLE_BASE_URL]
@@ -145,7 +146,8 @@ class SettingsStore internal constructor(
 
     suspend fun setProviderKey(mode: AuthMode, v: String) {
         val name = ModelProviders.secretName(mode) ?: return
-        if (name == KEY_API) setApiKey(v) else writeSecret(name, v.trim().ifEmpty { null })
+        val key = CheckErrors.cleanKey(v)
+        if (name == KEY_API) setApiKey(key) else writeSecret(name, key.ifEmpty { null })
     }
 
     /** Board Memory "기억 끄기": memories are neither put into the prompt nor saved; on by default. */
@@ -271,7 +273,7 @@ class SettingsStore internal constructor(
     }
 
     suspend fun setApiKey(v: String) {
-        val key = v.trim()
+        val key = CheckErrors.cleanKey(v)
         writeSecret(KEY_API, key.ifEmpty { null })
         store.edit { it.remove(LEGACY_API_KEY) }
     }
@@ -398,8 +400,8 @@ class SettingsStore internal constructor(
 
     /** Older versions stored the key in plaintext; move it into encrypted storage and drop the plaintext. */
     private suspend fun migratePlaintextApiKey() {
-        val legacy = store.data.first()[LEGACY_API_KEY] ?: return
-        val sealed = if (legacy.isBlank()) null else sealSecret(legacy)
+        val legacy = CheckErrors.cleanKey(store.data.first()[LEGACY_API_KEY] ?: return)
+        val sealed = legacy.takeIf { it.isNotEmpty() }?.let { sealSecret(it) }
         store.edit { prefs ->
             if (sealed != null && prefs[secretKey(KEY_API)] == null) prefs[secretKey(KEY_API)] = sealed
             prefs.remove(LEGACY_API_KEY)

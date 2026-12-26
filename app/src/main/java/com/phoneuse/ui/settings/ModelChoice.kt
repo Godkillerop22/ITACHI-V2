@@ -42,6 +42,7 @@ import com.phoneuse.auth.PlanAuth
 import com.phoneuse.auth.PlanTokenClient
 import com.phoneuse.auth.SettingsPlanStore
 import com.phoneuse.i18n.tr
+import com.phoneuse.model.CheckErrors
 import com.phoneuse.ui.chat.modelDisplayName
 import com.phoneuse.ui.theme.PuIcons
 import com.phoneuse.ui.theme.pu
@@ -125,10 +126,11 @@ internal suspend fun menuOptions(settings: SettingsStore, mode: AuthMode, listed
     return ModelMenu.options(mode, listed, automatic, pin, inUse)
 }
 
-/** The line a failed model list shows: the provider refused the saved key or sign-in, the network, or neither. */
+/** The line a failed model list shows: the provider refused the saved key or sign-in, the network, or neither, plus the exact reason. */
 internal fun catalogError(e: Exception, mode: AuthMode? = null): String {
     val who = mode?.let(::providerName)
-    return when {
+    val detail = (e as? com.phoneuse.model.ModelException)?.message?.takeIf { it.isNotBlank() } ?: CheckErrors.describe(e)
+    val head = when {
         e is com.phoneuse.model.ModelException && ModelProviders.keyRejected(e) -> when {
             mode == AuthMode.CHATGPT -> tr("ChatGPT didn't accept the sign-in. Sign in again in Settings › AI models.", "ChatGPT에서 로그인을 받지 않았어요. 설정 › AI 모델에서 다시 로그인해 주세요.")
             who != null -> tr("$who rejected the saved key. Change it in Settings › AI models.", "${who}에서 저장된 키를 거절했어요. 설정 › AI 모델에서 키를 바꿔 주세요.")
@@ -138,6 +140,7 @@ internal fun catalogError(e: Exception, mode: AuthMode? = null): String {
             tr("Couldn't load the model list. Check the network.", "모델 목록을 불러오지 못했어요. 네트워크를 확인해 주세요.")
         else -> tr("Couldn't load the model list.", "모델 목록을 불러오지 못했어요.")
     }
+    return "$head\n$detail"
 }
 
 /**

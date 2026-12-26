@@ -61,6 +61,7 @@ import com.phoneuse.app.ModelOption
 import com.phoneuse.app.ModelProviders
 import com.phoneuse.app.SettingsStore
 import com.phoneuse.i18n.tr
+import com.phoneuse.model.CheckErrors
 import com.phoneuse.ui.theme.IconBtn
 import com.phoneuse.ui.theme.PuIcons
 import com.phoneuse.ui.theme.PuMono
@@ -271,7 +272,7 @@ internal fun ApiKeyStep(mode: AuthMode, settings: SettingsStore, http: OkHttpCli
     var error by remember { mutableStateOf<String?>(null) }
     var offerAnyway by remember { mutableStateOf(false) }
     val save: (Boolean) -> Unit = { check ->
-        val entered = key.trim()
+        val entered = CheckErrors.cleanKey(key)
         error = null
         offerAnyway = false
         checking = true
@@ -280,15 +281,23 @@ internal fun ApiKeyStep(mode: AuthMode, settings: SettingsStore, http: OkHttpCli
                 if (check) {
                     val listed = try {
                         ModelProviders.listModels(mode, entered, http)
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
                     } catch (e: com.phoneuse.model.ModelException) {
                         val rejected = ModelProviders.keyRejected(e)
-                        error = if (rejected) tr("${providerName(mode)} didn't accept this key. Check that it was copied whole.", "${providerName(mode)}에서 이 키를 받지 않았어요. 키 전체를 복사했는지 확인해 주세요.")
-                        else if (e.status == null) tr("Couldn't reach ${providerName(mode)}. Check the network.", "${providerName(mode)}에 연결하지 못했어요. 네트워크를 확인해 주세요.")
-                        else tr("Couldn't check the key: ", "키를 확인하지 못했어요: ") + (e.message ?: "").take(120)
-                        offerAnyway = !rejected
+                        val detail = e.message?.takeIf { it.isNotBlank() } ?: CheckErrors.describe(e)
+                        error = if (rejected) {
+                            tr(
+                                "${providerName(mode)} didn't accept this key. Check that it was copied whole.",
+                                "${providerName(mode)}에서 이 키를 받지 않았어요. 키 전체를 복사했는지 확인해 주세요.",
+                            ) + "\n" + detail
+                        } else {
+                            detail
+                        }
+                        offerAnyway = !rejected && detail != CheckErrors.KEY_EMPTY
                         return@launch
-                    } catch (e: java.io.IOException) {
-                        error = tr("Couldn't reach ${providerName(mode)}. Check the network.", "${providerName(mode)}에 연결하지 못했어요. 네트워크를 확인해 주세요.")
+                    } catch (e: Exception) {
+                        error = tr("Couldn't reach ${providerName(mode)}. ", "${providerName(mode)}에 연결하지 못했어요. ") + CheckErrors.describe(e)
                         offerAnyway = true
                         return@launch
                     }
