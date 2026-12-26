@@ -36,6 +36,7 @@ class Api28DiagTest {
         }
 
         for ((label, url) in listOf("openai" to "https://api.openai.com/v1/models", "google" to "https://www.google.com/")) {
+            log("RAW $label START")
             try {
                 http.newCall(Request.Builder().url(url).header("Authorization", "Bearer sk-invalid-test").build()).execute().use { r ->
                     log("RAW $label HTTP ${r.code} body=${r.body?.string()?.take(200)}")
