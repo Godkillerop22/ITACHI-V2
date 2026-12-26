@@ -12,6 +12,7 @@ import android.util.Log
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewTreeObserver
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityWindowInfo
@@ -381,10 +382,31 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
         if (views.isEmpty()) return
         withTimeoutOrNull(APPLIED_TIMEOUT_MS) {
             for (v in views) {
-                suspendCancellableCoroutine<Unit> { cont ->
-                    onMain {
-                        v.viewTreeObserver.registerFrameCommitCallback { if (cont.isActive) cont.resume(Unit) }
-                        v.invalidate()
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    suspendCancellableCoroutine<Unit> { cont ->
+                        onMain {
+                            v.viewTreeObserver.registerFrameCommitCallback { if (cont.isActive) cont.resume(Unit) }
+                            v.invalidate()
+                        }
+                    }
+                } else {
+                    // registerFrameCommitCallback is API 29+; Android 9 resumes at the next pre-draw instead.
+                    suspendCancellableCoroutine<Unit> { cont ->
+                        onMain {
+                            val observer = v.viewTreeObserver
+                            val listener = object : ViewTreeObserver.OnPreDrawListener {
+                                override fun onPreDraw(): Boolean {
+                                    if (observer.isAlive) observer.removeOnPreDrawListener(this)
+                                    if (cont.isActive) cont.resume(Unit)
+                                    return true
+                                }
+                            }
+                            observer.addOnPreDrawListener(listener)
+                            cont.invokeOnCancellation {
+                                v.post { if (observer.isAlive) observer.removeOnPreDrawListener(listener) }
+                            }
+                            v.invalidate()
+                        }
                     }
                 }
             }

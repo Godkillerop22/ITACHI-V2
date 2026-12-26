@@ -11,6 +11,7 @@ import android.graphics.Rect
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.ImageReader
+import android.os.Build
 import android.util.Log
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
@@ -83,6 +84,10 @@ class DebugProbes(private val service: AccessibilityService) {
             val file = File(service.getExternalFilesDir(null), "probe_vd.png")
             file.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
             log("vd[$label] frame saved ${file.absolutePath}")
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            log("vd[$label] per-display windows require Android 11+; skipping window and tap checks")
+            return
         }
         val windows = service.windowsOnAllDisplays
         log("vd[$label] displays with windows: ${(0 until windows.size()).map { windows.keyAt(it) }}")
@@ -165,6 +170,7 @@ class DebugProbes(private val service: AccessibilityService) {
     }
 
     private suspend fun tapOnDisplay(displayId: Int, x: Float, y: Float): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false
         val path = Path().apply { moveTo(x, y) }
         val gesture = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(path, 0, 60))
@@ -184,6 +190,11 @@ class DebugProbes(private val service: AccessibilityService) {
     }
 
     private fun logWindows(label: String) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            // windowsOnAllDisplays is API 30+; Android 9/10 exposes only the active display's windows.
+            log("$label display 0: ${service.windows.map { describe(it) }}")
+            return
+        }
         val all = service.windowsOnAllDisplays
         for (i in 0 until all.size()) {
             val d = all.keyAt(i)

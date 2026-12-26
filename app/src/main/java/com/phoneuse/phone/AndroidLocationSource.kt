@@ -4,8 +4,12 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.location.Location
+import android.location.LocationListener
 import android.location.LocationManager
+import android.os.Build
+import android.os.Bundle
 import android.os.CancellationSignal
+import android.os.Looper
 import android.os.SystemClock
 import kotlinx.coroutines.suspendCancellableCoroutine
 import java.util.concurrent.Executors
@@ -39,11 +43,32 @@ class AndroidLocationSource(context: Context) : LocationSource {
         override fun lastKnown(provider: String): ProviderFix? = lm.getLastKnownLocation(provider)?.toFix()
 
         override suspend fun current(provider: String): ProviderFix? =
-            suspendCancellableCoroutine { cont ->
-                val signal = CancellationSignal()
-                cont.invokeOnCancellation { signal.cancel() }
-                lm.getCurrentLocation(provider, signal, EXECUTOR) { location ->
-                    if (cont.isActive) cont.resume(location?.toFix())
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                suspendCancellableCoroutine { cont ->
+                    val signal = CancellationSignal()
+                    cont.invokeOnCancellation { signal.cancel() }
+                    lm.getCurrentLocation(provider, signal, EXECUTOR) { location ->
+                        if (cont.isActive) cont.resume(location?.toFix())
+                    }
+                }
+            } else {
+                // getCurrentLocation is API 30+; Android 9/10 waits for the first single update instead.
+                suspendCancellableCoroutine { cont ->
+                    val listener = object : LocationListener {
+                        override fun onLocationChanged(location: Location) {
+                            lm.removeUpdates(this)
+                            if (cont.isActive) cont.resume(location.toFix())
+                        }
+
+                        @Deprecated("Deprecated in Java")
+                        override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) = Unit
+
+                        override fun onProviderEnabled(provider: String) = Unit
+                        override fun onProviderDisabled(provider: String) = Unit
+                    }
+                    cont.invokeOnCancellation { lm.removeUpdates(listener) }
+                    @Suppress("DEPRECATION")
+                    lm.requestSingleUpdate(provider, listener, Looper.getMainLooper())
                 }
             }
     }
