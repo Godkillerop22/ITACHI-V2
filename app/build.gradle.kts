@@ -14,7 +14,7 @@ android {
 
     defaultConfig {
         applicationId = "com.phoneuse"
-        testInstrumentationRunner = "com.phoneuse.bench.OfflineNavigationBench"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         minSdk = 28
         targetSdk = 36
         versionCode = 14
@@ -107,4 +107,6 @@ dependencies {
     testImplementation(libs.okhttp.mockwebserver)
     // Runs the chat.db schema and its FTS queries on real SQLite in JVM tests.
     testImplementation(libs.sqlite.jdbc)
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test:runner:1.6.2")
 }
