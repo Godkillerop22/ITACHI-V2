@@ -24,8 +24,10 @@ jobs:
 
       - name: Install emulator and API 28 image
         run: |
-          yes | sdkmanager --licenses >/dev/null 2>&1 || true
-          sdkmanager "system-images;android-28;google_apis;x86_64" "emulator" "platform-tools"
+          SDKMANAGER="$(find /usr/local/lib/android /opt/android-sdk "$HOME/Android" -name sdkmanager -type f 2>/dev/null | head -1)"
+          echo "sdkmanager: $SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+          "$SDKMANAGER" "system-images;android-28;google_apis;x86_64" "emulator" "platform-tools"
 
       - name: Run API 28 diagnostic
         uses: reactivecircus/android-emulator-runner@v2
