@@ -57,7 +57,7 @@ class ClaudeClientTest {
                 val request = server.takeRequest()
                 assertEquals("GET", request.method)
                 assertEquals("/v1/models", request.requestUrl?.encodedPath)
-                assertEquals("sk-ant-secret", request.getHeader("x-api-key"))
+                assertEquals("Bearer sk-ant-secret", request.getHeader("Authorization"))
                 assertEquals(0, request.bodySize)
             } finally {
                 sdk.close()
