@@ -239,9 +239,16 @@ internal fun CompatibleServerFields(settings: SettingsStore, http: OkHttpClient,
                             return@launch
                         }
                     } else emptyList()
-                    settings.saveCompatibleServer(parsed.baseUrl, entered)
-                    if (settings.compatibleCredentials() != (parsed.baseUrl to entered)) {
-                        urlError = tr("Could not read back the saved server and key. Save again.", "저장한 서버와 키를 다시 읽지 못했어요. 다시 저장해 주세요.")
+                    try {
+                        settings.saveCompatibleServer(parsed.baseUrl, entered)
+                        if (settings.compatibleCredentials() != (parsed.baseUrl to entered)) {
+                            urlError = tr("Could not read back the saved server and key. Save again.", "저장한 서버와 키를 다시 읽지 못했어요. 다시 저장해 주세요.")
+                            return@launch
+                        }
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        urlError = tr("Couldn't save the server key: ", "서버 키를 저장하지 못했어요: ") + CheckErrors.describe(e)
                         return@launch
                     }
                     if (listed.isNotEmpty()) settings.rememberListedModels(AuthMode.COMPATIBLE, listed, parsed.baseUrl)

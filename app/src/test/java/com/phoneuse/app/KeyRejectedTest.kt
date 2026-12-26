@@ -27,7 +27,9 @@ class KeyRejectedTest {
 
     @Test fun geminiBadKeyIsA400ThatCountsAsRejected() {
         val body = """[{"error":{"code":400,"message":"API key not valid. Please pass a valid API key.","status":"INVALID_ARGUMENT","details":[{"reason":"API_KEY_INVALID"}]}}]"""
+        val openAiCompatBody = """{"error":{"code":400,"message":"Please pass a valid API key","status":"INVALID_ARGUMENT"}}"""
         assertTrue(ModelProviders.keyRejected(ModelException(400, body)))
+        assertTrue(ModelProviders.keyRejected(ModelException(400, openAiCompatBody)))
         assertTrue(ModelProviders.keyRejected(ModelException(400, """{"reason":"API_KEY_INVALID"}""")))
         assertFalse(ModelProviders.keyRejected(ModelException(400, """{"error":"bad request"}""")))
     }

@@ -306,9 +306,16 @@ internal fun ApiKeyStep(mode: AuthMode, settings: SettingsStore, http: OkHttpCli
                 } else {
                     ModelCatalogs.forget(mode)
                 }
-                settings.setProviderKey(mode, entered)
-                if (settings.providerKey(mode).first() != entered) {
-                    error = tr("Couldn't read back the saved key. Try again.", "저장한 키를 다시 읽지 못했어요. 다시 시도해 주세요.")
+                try {
+                    settings.setProviderKey(mode, entered)
+                    if (settings.providerKey(mode).first() != entered) {
+                        error = tr("Couldn't read back the saved key. Try again.", "저장한 키를 다시 읽지 못했어요. 다시 시도해 주세요.")
+                        return@launch
+                    }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    error = tr("Couldn't save the key: ", "키를 저장하지 못했어요: ") + CheckErrors.describe(e)
                     return@launch
                 }
                 key = ""

@@ -40,9 +40,14 @@ object CipherCodec {
 /** AES-256-GCM with a non-exportable AndroidKeyStore key. */
 class KeystoreSecretBox(private val alias: String = "phoneuse_secrets") : SecretBox {
 
-    private fun key(): SecretKey {
+    private fun key(resetIfBroken: Boolean = false): SecretKey {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        (ks.getKey(alias, null) as? SecretKey)?.let { return it }
+        if (resetIfBroken) {
+            runCatching { ks.deleteEntry(alias) }
+        } else {
+            runCatching { ks.getKey(alias, null) as? SecretKey }.getOrNull()?.let { return it }
+            runCatching { ks.deleteEntry(alias) }
+        }
         val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
         gen.init(
             KeyGenParameterSpec.Builder(
@@ -58,9 +63,19 @@ class KeystoreSecretBox(private val alias: String = "phoneuse_secrets") : Secret
     }
 
     override fun seal(plain: String): String {
+        val bytes = plain.toByteArray(Charsets.UTF_8)
+        return try {
+            encrypt(bytes, key())
+        } catch (_: Exception) {
+            // API 28 Keystore entries can become permanently invalidated or unrecoverable; regenerate once.
+            encrypt(bytes, key(resetIfBroken = true))
+        }
+    }
+
+    private fun encrypt(bytes: ByteArray, secret: SecretKey): String {
         val cipher = Cipher.getInstance(TRANSFORM)
-        cipher.init(Cipher.ENCRYPT_MODE, key())
-        val ct = cipher.doFinal(plain.toByteArray(Charsets.UTF_8))
+        cipher.init(Cipher.ENCRYPT_MODE, secret)
+        val ct = cipher.doFinal(bytes)
         return CipherCodec.encode(cipher.iv, ct)
     }
 
